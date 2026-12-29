@@ -54,6 +54,31 @@ class AetherHomeView(context: Context) : View(context) {
     private var scale = 1f
     private var longPressFired = false
 
+    private fun clockText(): String {
+        val pattern = if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm"
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
+    }
+
+    private val clockTick = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow || !isShown || windowVisibility != VISIBLE) return
+            invalidate()
+            handler.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L)
+        }
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        handler.removeCallbacks(clockTick)
+        if (isVisible) clockTick.run() else handler.removeCallbacks(longPress)
+    }
+
+    override fun onDetachedFromWindow() {
+        handler.removeCallbacks(clockTick)
+        handler.removeCallbacks(longPress)
+        super.onDetachedFromWindow()
+    }
+
     private val longPress = Runnable {
         longPressFired = true
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -145,7 +170,7 @@ class AetherHomeView(context: Context) : View(context) {
         p.textSize = 17f * d
         p.color = Color.WHITE
         p.setShadowLayer(7f * d, 0f, 2f * d, 0xAA00142A.toInt())
-        c.drawText(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()), 26f * d, 42f * d, p)
+        c.drawText(clockText(), 26f * d, 42f * d, p)
         p.clearShadowLayer()
     }
 
@@ -165,7 +190,7 @@ class AetherHomeView(context: Context) : View(context) {
         c.drawText(SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()), big.left + 18f * d, big.top + 30f * d, p)
         p.textSize = 48f * d
         p.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        c.drawText(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()), big.left + 16f * d, big.top + 88f * d, p)
+        c.drawText(clockText(), big.left + 16f * d, big.top + 88f * d, p)
         p.typeface = Typeface.DEFAULT
         p.textSize = 14f * d
         c.drawText("Your day", big.left + 18f * d, big.top + 120f * d, p)
