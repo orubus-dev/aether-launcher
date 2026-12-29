@@ -50,6 +50,7 @@ class AetherHomeView(context: Context) : View(context) {
     private var dragY = 0f
     private var dragging: String? = null
     private var dragTarget = -1
+    private var visibleDock: DockLayout? = null
     private var pressed: String? = null
     private var scale = 1f
     private var longPressFired = false
@@ -302,6 +303,7 @@ class AetherHomeView(context: Context) : View(context) {
     }
 
     private fun drawDock(c: Canvas) {
+        visibleDock = null
         if (!cfg.dock.enabled || cfg.homeMode == HomeMode.DRAWER_ONLY) return
         val available = AetherRuntime.registry.launcher.apps().map { it.packageName }
         var savedDock = dockStore.load().filter { it in available }
@@ -314,10 +316,12 @@ class AetherHomeView(context: Context) : View(context) {
         val pad = cfg.dock.bottomPadding * d
         val r = RectF(16f * d, height - h - pad, width - 16f * d, height - pad)
         GlassPainter.drawGlass(c, r, cfg.dock.radius * d, 0xB0121822.toInt())
-        val cell = r.width() / max(1, dockApps.size)
+        // Keep the exact filtered, ordered apps used to draw this frame.
+        val dock = DockLayout(dockApps, r.left, r.top, r.right, r.bottom)
+        visibleDock = dock
         val icon = min(48f * d, h * 0.55f)
         dockApps.forEachIndexed { i, pkg ->
-            drawAppIcon(c, pkg, r.left + cell * i + cell / 2f, r.centerY(), icon)
+            drawAppIcon(c, pkg, dock.centerX(i), r.centerY(), icon)
         }
     }
 
@@ -358,7 +362,19 @@ class AetherHomeView(context: Context) : View(context) {
                     pressed = null
                 }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_CANCEL -> {
+                // The system or a parent view took ownership. Never launch or save a drop.
+                handler.removeCallbacks(longPress)
+                pressed = null
+                longPressFired = false
+                if (dragging != null) {
+                    dragging = null
+                    dragTarget = -1
+                    animateScale(1f)
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
                 handler.removeCallbacks(longPress)
                 val dx = e.x - downX
                 val dy = e.y - downY
@@ -398,7 +414,7 @@ class AetherHomeView(context: Context) : View(context) {
                     return true
                 }
                 if (abs(dx) < 24f * d && abs(dy) < 24f * d) {
-                    hit(e.x, e.y)?.let { launch(it) }
+                    pressed?.takeIf { it == hit(e.x, e.y) }?.let { launch(it) }
                 }
                 pressed = null
                 invalidate()
@@ -460,7 +476,8 @@ class AetherHomeView(context: Context) : View(context) {
     private fun finishDrag() {
         val token = dragging ?: return
         val target = dragTarget
-        if (target in apps.indices && target != apps.indexOf(token)) {
+        val source = apps.indexOf(token)
+        if (source in apps.indices && target in apps.indices && target != source) {
             val other = apps[target]
             if (!token.startsWith("folder:") && !other.startsWith("folder:")) {
                 merge(token, other)
@@ -486,9 +503,8 @@ class AetherHomeView(context: Context) : View(context) {
     }
 
     private fun hit(x: Float, y: Float): String? {
-        val i = hitIndex(x, y)
-        if (i in apps.indices) return apps[i]
-        return hitDock(x, y)
+        visibleDock?.hit(x, y)?.let { return it }
+        return apps.getOrNull(hitIndex(x, y))
     }
 
     private fun hitIndex(x: Float, y: Float): Int {
@@ -505,20 +521,6 @@ class AetherHomeView(context: Context) : View(context) {
         val row = ((y - top) / cellH).toInt().coerceIn(0, rows - 1)
         val idx = page * pageSize() + row * cols + col
         return if (idx in apps.indices) idx else -1
-    }
-
-    private fun hitDock(x: Float, y: Float): String? {
-        if (!cfg.dock.enabled) return null
-        val dockApps = dockStore.load().ifEmpty {
-            AetherRuntime.registry.launcher.apps().take(cfg.dock.appCount).map { it.packageName }
-        }.take(cfg.dock.appCount)
-        val h = cfg.dock.height * d
-        val pad = cfg.dock.bottomPadding * d
-        val top = height - h - pad
-        if (y < top || y > height - pad) return null
-        val cell = (width - 32f * d) / max(1, dockApps.size)
-        val idx = ((x - 16f * d) / cell).toInt()
-        return dockApps.getOrNull(idx)
     }
 
     private fun launch(token: String) {
